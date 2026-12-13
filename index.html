@@ -94,8 +94,11 @@ body{background:var(--bg0);color:var(--ink);font-family:'Orbitron',system-ui,san
       <div><kbd>ESPAÇO</kbd><span>queda</span></div>
       <div><kbd>C / SHIFT</kbd><span>hold</span></div>
       <div><kbd>P</kbd><span>pausa</span></div>
+      <div><kbd>M</kbd><span>música</span></div>
+      <div><kbd>N</kbd><span>efeitos</span></div>
     </section>
-    <button class="mini" id="mute" type="button">SOM: LIGADO</button>
+    <button class="mini" id="musicBtn" type="button">MÚSICA: LIGADA</button>
+    <button class="mini" id="sfxBtn" type="button">EFEITOS: LIGADOS</button>
   </aside>
 </main>
 
@@ -172,23 +175,25 @@ board = emptyBoard(); queue = []; holdType = null; canHold = true;
 score = 0; lines = 0; level = 1; combo = -1;
 
 /* ---------- Áudio ---------- */
-let actx = null, master = null, musicBus = null, muted = false;
+let actx = null, master = null, musicBus = null, sfxGain = null, musicGain = null, musicOn = true, sfxOn = true;
 function initAudio() {
   if (actx) { if (actx.state === 'suspended') actx.resume(); return; }
   try {
     actx = new (window.AudioContext || window.webkitAudioContext)();
-    master = actx.createGain(); master.gain.value = muted ? 0 : 0.8; master.connect(actx.destination);
-    musicBus = actx.createBiquadFilter(); musicBus.type = 'lowpass'; musicBus.frequency.value = 1800; musicBus.connect(master);
+    master = actx.createGain(); master.gain.value = 0.8; master.connect(actx.destination);
+    sfxGain = actx.createGain(); sfxGain.gain.value = sfxOn ? 1 : 0; sfxGain.connect(master);
+    musicGain = actx.createGain(); musicGain.gain.value = musicOn ? 1 : 0; musicGain.connect(master);
+    musicBus = actx.createBiquadFilter(); musicBus.type = 'lowpass'; musicBus.frequency.value = 1800; musicBus.connect(musicGain);
   } catch (e) { actx = null; }
 }
 function tone(freq, dur, type = 'square', vol = 0.05, slideTo = null, delay = 0, dest = null) {
-  if (!actx || muted) return;
+  if (!actx) return;
   const t = actx.currentTime + Math.max(0, delay);
   const o = actx.createOscillator(), g = actx.createGain();
   o.type = type; o.frequency.setValueAtTime(freq, t);
   if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g); g.connect(dest || master);
+  o.connect(g); g.connect(dest || sfxGain);
   o.start(t); o.stop(t + dur + 0.03);
 }
 const sfx = {
@@ -216,16 +221,21 @@ function musicTick() {
     const ch = CHORDS[Math.floor(mstep / 8) % 4], i = mstep % 8, d = nextT - actx.currentTime;
     tone(mf(ch.r + 12 + (i % 2 ? 12 : 0)), stepDur * 0.9, 'sawtooth', 0.05, null, d, musicBus);
     tone(mf(ch.n[[0,1,2,1,0,1,2,1][i]] + 12), stepDur * 0.8, 'square', 0.02, null, d, musicBus);
-    if (i % 4 === 0) tone(150, 0.18, 'sine', 0.16, 40, d);
+    if (i % 4 === 0) tone(150, 0.18, 'sine', 0.16, 40, d, musicGain);
     nextT += stepDur; mstep++;
   }
 }
 function startMusic() { if (!actx || musicTimer) return; nextT = actx.currentTime + 0.1; musicTimer = setInterval(musicTick, 50); }
 function stopMusic() { clearInterval(musicTimer); musicTimer = null; }
-function toggleMute() {
-  initAudio(); muted = !muted;
-  if (master) master.gain.value = muted ? 0 : 0.8;
-  $('mute').textContent = muted ? 'SOM: MUDO' : 'SOM: LIGADO';
+function toggleMusic() {
+  initAudio(); musicOn = !musicOn;
+  if (musicGain) musicGain.gain.value = musicOn ? 1 : 0;
+  $('musicBtn').textContent = musicOn ? 'MÚSICA: LIGADA' : 'MÚSICA: DESLIGADA';
+}
+function toggleSfx() {
+  initAudio(); sfxOn = !sfxOn;
+  if (sfxGain) sfxGain.gain.value = sfxOn ? 1 : 0;
+  $('sfxBtn').textContent = sfxOn ? 'EFEITOS: LIGADOS' : 'EFEITOS: DESLIGADOS';
 }
 
 /* ---------- Peças ---------- */
@@ -398,7 +408,8 @@ function updateFx(dt) {
 
 /* ---------- Entrada ---------- */
 function press(a) {
-  if (a === 'mute') { toggleMute(); return; }
+  if (a === 'music') { toggleMusic(); return; }
+  if (a === 'sfx') { toggleSfx(); return; }
   if (state === 'menu' || state === 'over') { if (a === 'hard' && performance.now() - overAt > 800) start(); return; }
   if (a === 'pause') { state === 'playing' ? pause() : resume(); return; }
   if (state !== 'playing') return;
@@ -421,7 +432,7 @@ function release(a) {
     if (hDir === (a === 'left' ? -1 : 1)) { hDir = held.left ? -1 : held.right ? 1 : 0; dasT = 0; arrT = 0; }
   } else if (a === 'down') held.down = false;
 }
-const KEYMAP = {ArrowLeft:'left', ArrowRight:'right', ArrowDown:'down', ArrowUp:'cw', KeyX:'cw', KeyZ:'ccw', Space:'hard', KeyC:'hold', ShiftLeft:'hold', ShiftRight:'hold', KeyP:'pause', Escape:'pause', KeyM:'mute'};
+const KEYMAP = {ArrowLeft:'left', ArrowRight:'right', ArrowDown:'down', ArrowUp:'cw', KeyX:'cw', KeyZ:'ccw', Space:'hard', KeyC:'hold', ShiftLeft:'hold', ShiftRight:'hold', KeyP:'pause', Escape:'pause', KeyM:'music', KeyN:'sfx'};
 addEventListener('keydown', e => {
   if (e.metaKey || e.altKey || e.ctrlKey) return;
   if (e.code === 'Enter') {
@@ -439,7 +450,8 @@ document.querySelectorAll('#touch button').forEach(b => {
   b.addEventListener('pointerdown', e => { e.preventDefault(); press(a); });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => b.addEventListener(ev, () => release(a)));
 });
-$('mute').addEventListener('click', e => { toggleMute(); e.currentTarget.blur(); });
+$('musicBtn').addEventListener('click', e => { toggleMusic(); e.currentTarget.blur(); });
+$('sfxBtn').addEventListener('click', e => { toggleSfx(); e.currentTarget.blur(); });
 $('ovBtn').addEventListener('click', e => {
   e.currentTarget.blur();
   if (state === 'paused') resume(); else if (performance.now() - overAt > 400) start();
